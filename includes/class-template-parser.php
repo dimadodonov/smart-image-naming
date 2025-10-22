@@ -32,7 +32,7 @@ class SIN_Template_Parser {
         $post_title = '';
         if (!empty($context['post_id'])) {
             $post = get_post($context['post_id']);
-            if ($post) {
+            if ($post && !empty($post->post_title)) {
                 $post_title = $post->post_title;
             }
         }
@@ -86,7 +86,12 @@ class SIN_Template_Parser {
         // Замены по маппу
         $result = $template;
         foreach ($replacements as $token => $val) {
-            $result = str_ireplace($token, $val, $result);
+            // Если значение пустое, заменяем токен на пустую строку
+            if (empty($val)) {
+                $result = str_ireplace($token, '', $result);
+            } else {
+                $result = str_ireplace($token, $val, $result);
+            }
         }
 
         // Привести к безопасному имени: транслитерация и удаление лишних символов
@@ -98,30 +103,78 @@ class SIN_Template_Parser {
             $result = mb_substr($result, 0, $max);
         }
 
+        // Проверяем на null/пустое значение
+        if (empty($result)) {
+            $result = isset($context['original_name']) ? pathinfo($context['original_name'], PATHINFO_FILENAME) : 'unnamed';
+        }
+
         // Удаляем повторяющиеся дефисы/пробелы
         $result = preg_replace('/[\s_]+/', '-', $result);
         $result = preg_replace('/-+/', '-', $result);
         $result = trim($result, '-');
+        
+        // Удаляем случайные расширения файлов из результата (исправленный regex)
+        $result = preg_replace('/\.(jpg|jpeg|png|gif|webp|svg)$/i', '', $result);
 
-        // В крайнем случае используем оригинал
+        // В крайнем случае используем оригинал или fallback
         if (empty($result)) {
-            $result = sanitize_file_name($context['original_name']);
+            $result = isset($context['original_name']) ? pathinfo($context['original_name'], PATHINFO_FILENAME) : 'unnamed-' . time();
         }
 
         return $result;
     }
 
     /**
-     * Безопасная нормализация имени (использует remove_accents и sanitize_title)
+     * Безопасная нормализация имени с транслитерацией
      */
     public static function sanitize_filename($name) {
-        // remove accents
+        // Проверяем на null/пустое значение
+        if (empty($name)) {
+            return 'unnamed-' . time();
+        }
+        
+        // Преобразуем в строку если не строка
+        $name = (string) $name;
+        
+        // Транслитерация русских символов
+        $russian = array(
+            'а', 'б', 'в', 'г', 'д', 'е', 'ё', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п',
+            'р', 'с', 'т', 'у', 'ф', 'х', 'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
+            'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ё', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П',
+            'Р', 'С', 'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я'
+        );
+        $latin = array(
+            'a', 'b', 'v', 'g', 'd', 'e', 'yo', 'zh', 'z', 'i', 'y', 'k', 'l', 'm', 'n', 'o', 'p',
+            'r', 's', 't', 'u', 'f', 'h', 'ts', 'ch', 'sh', 'sch', '', 'y', '', 'e', 'yu', 'ya',
+            'A', 'B', 'V', 'G', 'D', 'E', 'YO', 'ZH', 'Z', 'I', 'Y', 'K', 'L', 'M', 'N', 'O', 'P',
+            'R', 'S', 'T', 'U', 'F', 'H', 'TS', 'CH', 'SH', 'SCH', '', 'Y', '', 'E', 'YU', 'YA'
+        );
+        
+        $name = str_replace($russian, $latin, $name);
+        
+        // remove accents для других символов
         $name = remove_accents($name);
+        
         // lower
         $name = mb_strtolower($name);
+        
         // allow letters, numbers, dash and underscore
-        $name = preg_replace('/[^a-z0-9\s-_]/u', '', $name);
-        $name = sanitize_title($name);
+        $name = preg_replace('/[^a-z0-9\s\-_]/u', '', $name);
+        
+        // Заменяем пробелы на дефисы
+        $name = preg_replace('/\s+/', '-', $name);
+        
+        // Убираем повторяющиеся дефисы
+        $name = preg_replace('/-+/', '-', $name);
+        
+        // Убираем дефисы в начале и конце
+        $name = trim($name, '-');
+        
+        // Если после всех преобразований пусто - используем fallback
+        if (empty($name)) {
+            $name = 'unnamed-' . time();
+        }
+        
         return $name;
     }
 }
